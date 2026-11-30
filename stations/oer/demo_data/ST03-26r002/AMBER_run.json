@@ -1,0 +1,32 @@
+{
+  "run": {
+    "code": "ST03-26r002",
+    "title": "OER extended, Ni on 316L steel",
+    "station": {
+      "code": "ST-003",
+      "name": "Electrocatalysis station 1"
+    },
+    "operator": "JK",
+    "params": {
+      "area_cm2": 1.0,
+      "ref_vs_rhe_v": 0.924,
+      "electrolyte": "1 M KOH"
+    },
+    "protocol": {
+      "label": "SOP-OER-003 v02",
+      "act": 100
+    }
+  },
+  "experiment": {
+    "code": "JK26e001",
+    "title": "NiFe vs Ni electrodes for alkaline OER (DEMO)",
+    "question": "Does Fe lower the OER overpotential at high current density?"
+  },
+  "samples": [
+    {
+      "code": "JK26s001-02",
+      "title": "Ni on 316L steel"
+    }
+  ],
+  "demo": "fictitious data, made by make_demo_data.py"
+}
