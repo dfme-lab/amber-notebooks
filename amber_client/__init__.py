@@ -1,8 +1,11 @@
 """AMBER client for notebooks and scripts (D-232): read runs, experiments and samples.
 
 Standard library only, so it works in Colab, JupyterHub and a plain Python without extra packages.
-It only reads; nothing is written to AMBER (D-141). Every read goes through the public API with
-your own key, so you see exactly what you may see in the app.
+Every call goes through the public API with your own key, so you see exactly what you may see in
+the app. It reads; the one thing it writes is the values of a test on samples (D-561,
+``add_values`` / ``add_rows``), and only when you pass ``dry_run=False``: by default AMBER only
+answers what would change. Writing needs a key with write rights (the automatic Jupyter key
+only reads) and the same rights as in the app.
 
 The key (``amber_uk_...``, a read-only key is enough; AMBER > API & assistants (the API keys page)) is found in
 this order, and never has to be typed into the notebook:
@@ -30,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 __all__ = ["Amber", "AmberError", "find_key", "load_run_json"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 DEFAULT_URL = "https://amber.dfme.eu"
 KEY_PREFIX = "amber_uk_"
@@ -95,7 +98,7 @@ def _quote(code: str) -> str:
 
 
 class Amber:
-    """Read access to one AMBER instance with your personal key."""
+    """Access to one AMBER instance with your personal key (reads; test values with dry_run)."""
 
     def __init__(
         self,
@@ -116,18 +119,27 @@ class Amber:
 
     def get(self, path: str, **params: Any) -> Any:
         """GET an API path (e.g. ``/api/v1/runs/ST05-26r001``) and return the JSON."""
+        return self._call("GET", path, params, None)
+
+    def _call(self, method: str, path: str, params: dict[str, Any], body: Any) -> Any:
         if not path.startswith("/"):
             path = "/" + path
-        query = {k: v for k, v in params.items() if v is not None}
+        query = {
+            k: (str(v).lower() if isinstance(v, bool) else v)
+            for k, v in params.items()
+            if v is not None
+        }
         full = self.url + path + (("?" + urllib.parse.urlencode(query)) if query else "")
-        req = urllib.request.Request(
-            full,
-            headers={
-                "Authorization": f"Bearer {self._key}",
-                "Accept": "application/json",
-                "User-Agent": f"amber-client/{__version__}",
-            },
-        )
+        headers = {
+            "Authorization": f"Bearer {self._key}",
+            "Accept": "application/json",
+            "User-Agent": f"amber-client/{__version__}",
+        }
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(full, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 body = resp.read()
@@ -139,7 +151,7 @@ class Amber:
                 pass
             hint = {
                 401: "the key is unknown, expired or revoked",
-                403: "you may not see this",
+                403: "you may not see or change this (a write needs a key with write rights)",
                 404: "not found (or not visible to you)",
             }.get(e.code, "")
             text = "; ".join(x for x in (hint, str(detail) if detail else "") if x)
@@ -175,6 +187,64 @@ class Amber:
     def station_data(self, code: str) -> Any:
         """The station data of a run: status, files, alerts (D-156)."""
         return self.get(f"/api/v1/runs/{_quote(code)}/station-data")
+
+    # ---- tests on samples (D-561): HT oxidation, ASR ---------------------------------------
+
+    def result_tests(self, *, sample_set: str | None = None, experiment: str | None = None) -> Any:
+        """The tests of a sample set or of an experiment (give one of them)."""
+        return self.get("/api/v1/result-tests", sample_set=sample_set, experiment=experiment)
+
+    def result_test(self, test_id: str) -> Any:
+        """One test: conditions, the series of every piece (values as entered, Δm/A or ASR,
+        kp or ASR rate), the mean ± sd of each sample set and the times."""
+        return self.get(f"/api/v1/result-tests/{_quote(str(test_id))}")
+
+    def add_rows(
+        self,
+        test_id: str,
+        rows: list[dict[str, Any]],
+        *,
+        replace: bool = False,
+        dry_run: bool = True,
+    ) -> Any:
+        """Values of one or more times, each row ``{"t_h": 100, "values": {"JK26s001-01":
+        1032.41, ...}, "run": None, "day": None, "note": None}``. Masses in mg, ASR in Ω·cm².
+
+        ``dry_run=True`` (the default) changes nothing: AMBER answers what would change. Pass
+        ``dry_run=False`` to save. A time that already has values is refused unless
+        ``replace=True`` (the old values stay, marked wrong)."""
+        clean = []
+        for r in rows:
+            values = {str(k): float(v) for k, v in dict(r["values"]).items() if v is not None}
+            clean.append(
+                {
+                    "t_h": float(r["t_h"]),
+                    "values": values,
+                    **{k: r[k] for k in ("run", "day", "note") if r.get(k) is not None},
+                }
+            )
+        return self._call(
+            "POST",
+            f"/api/v1/result-tests/{_quote(str(test_id))}/values",
+            {"dry_run": dry_run},
+            {"rows": clean, "replace": replace},
+        )
+
+    def add_values(
+        self,
+        test_id: str,
+        t_h: float,
+        values: dict[str, float],
+        *,
+        run: str | None = None,
+        day: str | None = None,
+        note: str | None = None,
+        replace: bool = False,
+        dry_run: bool = True,
+    ) -> Any:
+        """The values of one time (one weighing): ``{piece code: value}``. See ``add_rows``."""
+        row = {"t_h": t_h, "values": values, "run": run, "day": day, "note": note}
+        return self.add_rows(test_id, [row], replace=replace, dry_run=dry_run)
 
 
 def load_run_json(path: str | os.PathLike[str]) -> dict[str, Any]:

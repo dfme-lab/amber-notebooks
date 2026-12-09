@@ -8,14 +8,14 @@ Notebook templates for the stations of the DFME group, opened from the run page 
 - **Public repository: never put data, results, keys or names of samples here.** Only code.
 - Data that are not confidential: open a template in Google Colab (the run page has the button).
   Confidential data: only the group's Jupyter (`jupyter.amber.dfme.eu`) or your own computer.
-- The AMBER client (read-only, D-232) installs straight from here:
+- The AMBER client (D-232; it reads, and writes only the values of a test on samples, as a dry run unless asked, D-561) installs straight from here:
 
   ```python
   %pip install -q git+https://github.com/dfme-lab/amber-notebooks
   from amber_client import Amber
   ```
 
-  Your key: a read-only key from AMBER › API & assistants, as the Colab secret `AMBER_KEY`
+  Your key: a read-only key from AMBER › API & assistants (a key with write rights to save test values), as the Colab secret `AMBER_KEY`
   or in the file `~/.amber_key`. Never in a notebook.
 
 To add a template for a station: copy `stations/_example/`, change it, open a pull request; then in
