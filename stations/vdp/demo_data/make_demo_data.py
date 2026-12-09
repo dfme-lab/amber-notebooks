@@ -3,8 +3,10 @@
 Two kinds of files, as they come from two separate programs today:
 
 * the vdP program: semicolon CSV, decimal comma, local time (Europe/Warsaw), a few header lines,
-  four resistances per point: R12,34 and R23,41, each with + and - current; the program was
-  restarted once, so there are two files, and a few points are broken (contact glitch, overload);
+  eight resistances per point: four wires, four contact configurations (R12,34 and its reciprocal
+  R34,12; R23,41 and its reciprocal R41,23), each with + and - current, to remove the
+  thermovoltage; the program was restarted once, so there are two files, and a few points are
+  broken (contact glitch, overload);
 * the furnace log: comma CSV, ISO time in UTC, every 10 s, written by a PC whose clock is
   2 min 13 s fast.
 
@@ -116,17 +118,24 @@ def main() -> None:
             rs = 1 / (s * T_MM / 10)  # ohm per square
             rb = XB * rs / math.pi
             ra = RATIO * rb
-            vth = 25e-6 * math.sin(m / 50) + 8e-6 * (Ts / 900)  # thermovoltage, V
+            # thermovoltage (V) of each voltage pair: 3-4, 1-2, 4-1, 2-3; each pair has its own
+            base = 25e-6 * math.sin(m / 50) + 8e-6 * (Ts / 900)
+            vth = [base, -0.6 * base + 4e-6, 0.8 * base - 3e-6, 0.4 * base + 6e-6]
+            # the reciprocal configuration gives the same resistance (to 0.3 %: real contacts)
+            true = [ra, ra * 1.003, rb, rb * 0.998]
             vals = []
-            for r in (ra, rb):
-                noise = r * 0.002
-                vals += [r + vth / I_A + rnd.gauss(0, noise), r - vth / I_A + rnd.gauss(0, noise)]
+            for r, v in zip(true, vth):
+                noise = r * 0.0003 + 1e-6 / I_A  # 0.03 % of the reading + 1 uV
+                vals += [r + v / I_A + rnd.gauss(0, noise), r - v / I_A + rnd.gauss(0, noise)]
             status = "OK"
             u = rnd.random()
-            if u < 0.006:
+            if u < 0.005:
                 vals[0] *= 15  # contact glitch on one reading
             elif u < 0.010:
-                vals = [float("nan")] * 4
+                vals[4] *= 1.25  # a contact of one configuration was poor for this point
+                vals[5] *= 1.25
+            elif u < 0.016:
+                vals = [float("nan")] * 8
                 status = "OVERLOAD"
             files[1 if t < restart else 2].append((t, vals, status))
         m += 1.5 + rnd.uniform(-0.1, 0.1)
@@ -141,8 +150,9 @@ def main() -> None:
             f.write("# van der Pauw measurement (DEMO, fictitious data)\n")
             f.write("# Sample: JK26s011-01 MnCo2O4 pellet\n")
             f.write(f"# Current: {I_A * 1000:.0f} mA; time: local (PC clock)\n")
-            f.write("Data;Czas;R12_34_plus [Ohm];R12_34_minus [Ohm];R23_41_plus [Ohm];"
-                    "R23_41_minus [Ohm];I [mA];Status\n")
+            f.write("Data;Czas;R12_34_plus [Ohm];R12_34_minus [Ohm];R34_12_plus [Ohm];"
+                    "R34_12_minus [Ohm];R23_41_plus [Ohm];R23_41_minus [Ohm];"
+                    "R41_23_plus [Ohm];R41_23_minus [Ohm];I [mA];Status\n")
             for t, v, st in rows:
                 lt = t.astimezone(LOCAL)
                 f.write(f"{lt:%d.%m.%Y};{lt:%H:%M:%S};" + ";".join(fmt(x) for x in v)
