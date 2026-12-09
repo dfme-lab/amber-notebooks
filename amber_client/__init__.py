@@ -2,17 +2,20 @@
 
 Standard library only, so it works in Colab, JupyterHub and a plain Python without extra packages.
 Every call goes through the public API with your own key, so you see exactly what you may see in
-the app. It reads; the one thing it writes is the values of a test on samples (D-561,
-``add_values`` / ``add_rows``), and only when you pass ``dry_run=False``: by default AMBER only
-answers what would change. Writing needs a key with write rights (the automatic Jupyter key
-only reads) and the same rights as in the app.
+the app. It reads; the one thing it writes is the values of a test on samples (D-561, D-578:
+``add_values`` / ``add_rows``), and only when you pass ``save=True``: by default AMBER only
+answers what would change. AMBER itself refuses a save with a read-only key (also the automatic
+Jupyter key): saving needs your own key with write rights and the same rights as in the app.
+The same values sent twice are no change.
 
 The key (``amber_uk_...``, a read-only key is enough; AMBER > API & assistants (the API keys page)) is found in
 this order, and never has to be typed into the notebook:
 
 1. the ``AMBER_KEY`` environment variable,
 2. in Google Colab, the notebook secret ``AMBER_KEY`` (the key icon on the left),
-3. the file ``~/.amber_key`` (first line), or another file given as ``key_file``.
+3. the file ``~/.amber_key`` (first line), or another file given as ``key_file``,
+4. with ``Amber(ask_key=True)``, a hidden prompt (getpass): the key is kept only in memory,
+   never printed and never saved in the notebook.
 
 Example::
 
@@ -33,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 __all__ = ["Amber", "AmberError", "find_key", "load_run_json"]
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 DEFAULT_URL = "https://amber.dfme.eu"
 KEY_PREFIX = "amber_uk_"
@@ -107,11 +110,23 @@ class Amber:
         *,
         key_file: str | os.PathLike[str] | None = None,
         timeout: float = 30.0,
+        ask_key: bool = False,
     ) -> None:
         self.url = (url or os.environ.get("AMBER_URL") or DEFAULT_URL).rstrip("/")
         if not self.url.startswith("https://") and not self.url.startswith("http://localhost"):
             raise AmberError("AMBER is reached over HTTPS only")
-        self._key = _check(key, "the given key") if key else find_key(key_file)
+        if key:
+            self._key = _check(key, "the given key")
+        else:
+            try:
+                self._key = find_key(key_file)
+            except AmberError:
+                if not ask_key:
+                    raise
+                import getpass
+
+                typed = getpass.getpass("AMBER key (hidden, kept only in memory): ")
+                self._key = _check(typed, "the typed key")
         self.timeout = timeout
 
     def __repr__(self) -> str:  # never show the key
@@ -205,14 +220,15 @@ class Amber:
         rows: list[dict[str, Any]],
         *,
         replace: bool = False,
-        dry_run: bool = True,
+        save: bool = False,
     ) -> Any:
         """Values of one or more times, each row ``{"t_h": 100, "values": {"JK26s001-01":
         1032.41, ...}, "run": None, "day": None, "note": None}``. Masses in mg, ASR in Ω·cm².
 
-        ``dry_run=True`` (the default) changes nothing: AMBER answers what would change. Pass
-        ``dry_run=False`` to save. A time that already has values is refused unless
-        ``replace=True`` (the old values stay, marked wrong)."""
+        By default nothing changes: AMBER answers what would change (a dry run). Pass
+        ``save=True`` to save. The same value at the same piece and time is no change (a cell
+        run twice adds nothing); another value at a time that has one is refused unless
+        ``replace=True`` (the old value stays, marked entered in error)."""
         clean = []
         for r in rows:
             values = {str(k): float(v) for k, v in dict(r["values"]).items() if v is not None}
@@ -226,7 +242,7 @@ class Amber:
         return self._call(
             "POST",
             f"/api/v1/result-tests/{_quote(str(test_id))}/values",
-            {"dry_run": dry_run},
+            {"dry_run": not save},
             {"rows": clean, "replace": replace},
         )
 
@@ -240,11 +256,11 @@ class Amber:
         day: str | None = None,
         note: str | None = None,
         replace: bool = False,
-        dry_run: bool = True,
+        save: bool = False,
     ) -> Any:
         """The values of one time (one weighing): ``{piece code: value}``. See ``add_rows``."""
         row = {"t_h": t_h, "values": values, "run": run, "day": day, "note": note}
-        return self.add_rows(test_id, [row], replace=replace, dry_run=dry_run)
+        return self.add_rows(test_id, [row], replace=replace, save=save)
 
 
 def load_run_json(path: str | os.PathLike[str]) -> dict[str, Any]:
